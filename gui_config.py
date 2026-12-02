@@ -31,7 +31,9 @@ def carregar_config():
         "pasta_nfs_pdf": r"\\Servidor\tga\NFS-e\XML",
         "numeros_ignorados": "5566999847335, 556634210400, 5566999840793, 5566999101124",
         "whatsapp_vendas": "",
-        "whatsapp_oficina": ""
+        "whatsapp_oficina": "",
+        "tempo_pausa_minutos": 30,
+        "aviso_cabecalho": ""
     }
     if CONFIG_FILE.exists():
         try:
@@ -46,8 +48,17 @@ def carregar_config():
 def salvar_config(
     dsn, smtp_host, smtp_port, imap_host, imap_port, user, senha,
     logo_path, pasta_nfe_pdf, pasta_nfe_xml, pasta_nfs_pdf,
-    numeros_ignorados, whatsapp_vendas, whatsapp_oficina
+    numeros_ignorados, whatsapp_vendas, whatsapp_oficina,
+    tempo_pausa_minutos, aviso_cabecalho
 ):
+    try:
+        pausa_int = int(str(tempo_pausa_minutos).strip())
+        if pausa_int < 1:
+            raise ValueError
+    except ValueError:
+        messagebox.showerror("Erro de Validação", "O 'Tempo de Pausa (minutos)' deve ser um número inteiro maior ou igual a 1.")
+        return
+
     dados = {
         "db_dsn": dsn.strip(),
         "smtp_host": smtp_host.strip(),
@@ -62,7 +73,9 @@ def salvar_config(
         "pasta_nfs_pdf": pasta_nfs_pdf.strip(),
         "numeros_ignorados": numeros_ignorados.strip(),
         "whatsapp_vendas": whatsapp_vendas.strip(),
-        "whatsapp_oficina": whatsapp_oficina.strip()
+        "whatsapp_oficina": whatsapp_oficina.strip(),
+        "tempo_pausa_minutos": pausa_int,
+        "aviso_cabecalho": aviso_cabecalho.strip()
     }
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
         json.dump(dados, f, indent=4, ensure_ascii=False)
@@ -108,14 +121,14 @@ def resetar_senha_cliente_por_cnpj(doc_digitado):
 
 
 def mostrar_notas_lancamento(parent):
-    """Exibe a janela pop-up com o release notes da versão 1.0.3"""
+    """Exibe a janela pop-up com o release notes da versão 1.0.4"""
     top = tk.Toplevel(parent)
-    top.title("Release Notes - Versão 1.0.3")
+    top.title("Release Notes - Versão 1.0.4")
     top.geometry("500x480")
     top.minsize(440, 420)
     
-    tk.Label(top, text="🚀 Bot Rondochassis - Versão 1.0.3", font=("Arial", 11, "bold")).pack(pady=(12, 5))
-    tk.Label(top, text="Data de Atualização: 17/11/2026", font=("Arial", 9, "italic"), fg="#555").pack(pady=(0, 10))
+    tk.Label(top, text="🚀 Bot Rondochassis - Versão 1.0.4", font=("Arial", 11, "bold")).pack(pady=(12, 5))
+    tk.Label(top, text="Data de Atualização: 02/12/2026", font=("Arial", 9, "italic"), fg="#555").pack(pady=(0, 10))
 
     frame_txt = tk.Frame(top)
     frame_txt.pack(fill="both", expand=True, padx=15, pady=5)
@@ -128,26 +141,22 @@ def mostrar_notas_lancamento(parent):
     scrollbar.config(command=text_info.yview)
 
     changelog = (
-        "📌 NOVIDADES E MELHORIAS (v1.0.3):\n\n"
+        "📌 NOVIDADES E MELHORIAS (v1.0.4):\n\n"
+        "• Personalização de Atendimento pelo Painel:\n"
+        "  - Tempo de pausa do bot configurável (em minutos) após intervenção humana.\n"
+        "  - Campo de aviso personalizado exibido no cabeçalho do menu inicial (férias, feriados, comunicados).\n"
+        "  - Resposta automática com envio do menu principal ao receber áudios ou mídias.\n\n"
+        "--------------------------------------------------\n"
+        "📌 RECURSOS DA VERSÃO 1.0.3:\n\n"
         "• Estabilidade e Operação Contínua 24/7:\n"
         "  - Webhook não-bloqueante para atendimento simultâneo sem filas.\n"
         "  - Resolução automática de identificadores privados (@lid / remoteJidAlt).\n"
         "  - Filtro anti-represamento: ignora mensagens antigas (>180s) após reconexão.\n"
-        "  - Pausa automática de 30 minutos quando o atendente responde pelo celular.\n"
         "  - Submenu de período (30, 60 e 90 dias) e atalho 'P' após o login.\n\n"
         "--------------------------------------------------\n"
         "📌 RECURSOS DA VERSÃO 1.0.2:\n\n"
-        "• Envio Automático de NF-e (XML/PDF) e NFS-e (PDF):\n"
-        "  - Busca automática de NF-e por Ano/Mês e Chave de Acesso (TNFE).\n"
-        "  - Busca automática de NFS-e Nacional pelo Recibo (TNFEMUNICIPAL).\n"
-        "  - Suporte completo a múltiplas notas em pedidos agrupados (faturas).\n"
-        "  - Configuração dos diretórios de NF-e e NFS-e diretamente no painel.\n\n"
-        "--------------------------------------------------\n"
-        "📌 RECURSOS DA VERSÃO 1.0.1:\n\n"
-        "• Relatório agrupado por pedido no chat do WhatsApp.\n"
-        "• Atendimento humano no chat para o Setor Financeiro.\n"
-        "• Redirecionamento via link direto (wa.me) para Vendas e Oficina.\n"
-        "• Unificação Financeira de 90 Dias (ERP Firebird / TGA.FDB)."
+        "• Envio Automático de NF-e (XML/PDF) e NFS-e (PDF) por pedido/fatura.\n"
+        "• Configuração dos diretórios de notas diretamente no painel."
     )
 
     text_info.insert("1.0", changelog)
@@ -160,9 +169,9 @@ def abrir_tela_config():
     config = carregar_config()
 
     root = tk.Tk()
-    root.title("Whatsapp Robo Financeiro - v1.0.3")
-    root.geometry("560x735")
-    root.minsize(540, 715)
+    root.title("Whatsapp Robo Financeiro - v1.0.4")
+    root.geometry("560x850")
+    root.minsize(540, 820)
 
     # Topo com título e botão de release
     header_frame = tk.Frame(root)
@@ -171,14 +180,14 @@ def abrir_tela_config():
     tk.Label(header_frame, text="Painel Administrativo - Bot Rondochassis", font=("Arial", 12, "bold")).pack(side="left")
     
     btn_release = tk.Button(
-        header_frame, text="Versão 1.0.3 ℹ️", bg="#17a2b8", fg="white",
+        header_frame, text="Versão 1.0.4 ℹ️", bg="#17a2b8", fg="white",
         font=("Arial", 8, "bold"), command=lambda: mostrar_notas_lancamento(root)
     )
     btn_release.pack(side="right")
 
     # 1. Configurações de Conexão e E-mail
-    frame_cfg = tk.LabelFrame(root, text=" Configurações de Servidor e E-mail ", padx=10, pady=6)
-    frame_cfg.pack(fill="x", padx=15, pady=4)
+    frame_cfg = tk.LabelFrame(root, text=" Configurações de Servidor e E-mail ", padx=10, pady=5)
+    frame_cfg.pack(fill="x", padx=15, pady=3)
 
     tk.Label(frame_cfg, text="DSN Firebird:").pack(anchor="w")
     entry_dsn = tk.Entry(frame_cfg)
@@ -230,13 +239,13 @@ def abrir_tela_config():
     entry_pass.insert(0, config.get("smtp_pass", ""))
 
     # 2. Pastas de Notas Fiscais (NF-e e NFS-e)
-    frame_notas = tk.LabelFrame(root, text=" Diretórios de Notas Fiscais (NF-e e NFS-e) ", padx=10, pady=6)
-    frame_notas.pack(fill="x", padx=15, pady=4)
+    frame_notas = tk.LabelFrame(root, text=" Diretórios de Notas Fiscais (NF-e e NFS-e) ", padx=10, pady=5)
+    frame_notas.pack(fill="x", padx=15, pady=3)
 
     def criar_linha_pasta(parent, label_txt, valor_inicial):
         tk.Label(parent, text=label_txt).pack(anchor="w")
         row = tk.Frame(parent)
-        row.pack(fill="x", pady=(0, 3))
+        row.pack(fill="x", pady=(0, 2))
         ent = tk.Entry(row, font=("Arial", 9))
         ent.pack(side="left", fill="x", expand=True, padx=(0, 6))
         ent.insert(0, valor_inicial)
@@ -252,23 +261,23 @@ def abrir_tela_config():
 
     entry_nfe_pdf = criar_linha_pasta(
         frame_notas,
-        "Pasta Base NF-e PDF (Ex: \\\\Servidor\\tga\\Nfe\\PDF ou C:\\tga\\Nfe\\PDF):",
+        "Pasta Base NF-e PDF (Ex: \\\\Servidor\\tga\\Nfe\\PDF):",
         config.get("pasta_nfe_pdf", r"\\Servidor\tga\Nfe\PDF")
     )
     entry_nfe_xml = criar_linha_pasta(
         frame_notas,
-        "Pasta Base NF-e XML (Ex: \\\\Servidor\\tga\\Nfe\\XML ou C:\\tga\\Nfe\\XML):",
+        "Pasta Base NF-e XML (Ex: \\\\Servidor\\tga\\Nfe\\XML):",
         config.get("pasta_nfe_xml", r"\\Servidor\tga\Nfe\XML")
     )
     entry_nfs_pdf = criar_linha_pasta(
         frame_notas,
-        "Pasta Base NFS-e PDF (Ex: \\\\Servidor\\tga\\NFS-e\\XML ou C:\\tga\\NFS-e\\XML):",
+        "Pasta Base NFS-e PDF (Ex: \\\\Servidor\\tga\\NFS-e\\XML):",
         config.get("pasta_nfs_pdf", r"\\Servidor\tga\NFS-e\XML")
     )
 
     # 3. Logo do Banco (Boleto)
-    frame_logo = tk.LabelFrame(root, text=" Configuração da Logo do Banco (Boleto PDF) ", padx=10, pady=6)
-    frame_logo.pack(fill="x", padx=15, pady=4)
+    frame_logo = tk.LabelFrame(root, text=" Configuração da Logo do Banco (Boleto PDF) ", padx=10, pady=5)
+    frame_logo.pack(fill="x", padx=15, pady=3)
 
     row_logo = tk.Frame(frame_logo)
     row_logo.pack(fill="x", pady=1)
@@ -288,38 +297,53 @@ def abrir_tela_config():
 
     tk.Button(row_logo, text="Procurar...", font=("Arial", 8), command=procurar_logo).pack(side="left")
 
-    # 4. Redirecionamento de Setores (Vendas e Oficina)
-    frame_setores = tk.LabelFrame(root, text=" Redirecionamento de Setores (Ex: 5566999999999) ", padx=10, pady=6)
-    frame_setores.pack(fill="x", padx=15, pady=4)
+    # 4. Redirecionamento de Setores e Tempo de Pausa
+    frame_setores = tk.LabelFrame(root, text=" Setores e Controle de Atendimento ", padx=10, pady=5)
+    frame_setores.pack(fill="x", padx=15, pady=3)
 
     row_setores = tk.Frame(frame_setores)
     row_setores.pack(fill="x")
 
     col_vendas = tk.Frame(row_setores)
-    col_vendas.pack(side="left", fill="x", expand=True, padx=(0, 8))
+    col_vendas.pack(side="left", fill="x", expand=True, padx=(0, 6))
     tk.Label(col_vendas, text="WhatsApp Vendas:").pack(anchor="w")
     entry_vendas = tk.Entry(col_vendas, font=("Arial", 9))
     entry_vendas.pack(fill="x")
     entry_vendas.insert(0, config.get("whatsapp_vendas", ""))
 
     col_oficina = tk.Frame(row_setores)
-    col_oficina.pack(side="left", fill="x", expand=True)
+    col_oficina.pack(side="left", fill="x", expand=True, padx=(0, 6))
     tk.Label(col_oficina, text="WhatsApp Oficina:").pack(anchor="w")
     entry_oficina = tk.Entry(col_oficina, font=("Arial", 9))
     entry_oficina.pack(fill="x")
     entry_oficina.insert(0, config.get("whatsapp_oficina", ""))
 
-    # 5. Números Ignorados
-    frame_ign = tk.LabelFrame(root, text=" Números Ignorados pelo Bot (separados por vírgula) ", padx=10, pady=6)
-    frame_ign.pack(fill="x", padx=15, pady=4)
+    col_pausa = tk.Frame(row_setores)
+    col_pausa.pack(side="left", fill="x")
+    tk.Label(col_pausa, text="Pausa Bot (min):").pack(anchor="w")
+    entry_pausa = tk.Entry(col_pausa, font=("Arial", 9), width=10)
+    entry_pausa.pack(fill="x")
+    entry_pausa.insert(0, str(config.get("tempo_pausa_minutos", 30)))
+
+    # 5. Aviso Livre no Cabeçalho do Chat
+    frame_aviso = tk.LabelFrame(root, text=" Aviso no Cabeçalho do Chat (Opcional - Férias, Feriados, Comunicados) ", padx=10, pady=5)
+    frame_aviso.pack(fill="x", padx=15, pady=3)
+
+    txt_aviso = tk.Text(frame_aviso, height=3, font=("Arial", 9), wrap="word")
+    txt_aviso.pack(fill="x")
+    txt_aviso.insert("1.0", config.get("aviso_cabecalho", ""))
+
+    # 6. Números Ignorados
+    frame_ign = tk.LabelFrame(root, text=" Números Ignorados pelo Bot (separados por vírgula) ", padx=10, pady=5)
+    frame_ign.pack(fill="x", padx=15, pady=3)
 
     entry_ign = tk.Entry(frame_ign, font=("Arial", 9))
     entry_ign.pack(fill="x")
     entry_ign.insert(0, config.get("numeros_ignorados", ""))
 
-    # 6. Reset Manual de Senha
-    frame_reset = tk.LabelFrame(root, text=" Reset Manual de Senha (CNPJ ou CPF) ", padx=10, pady=6)
-    frame_reset.pack(fill="x", padx=15, pady=4)
+    # 7. Reset Manual de Senha
+    frame_reset = tk.LabelFrame(root, text=" Reset Manual de Senha (CNPJ ou CPF) ", padx=10, pady=5)
+    frame_reset.pack(fill="x", padx=15, pady=3)
 
     row_reset = tk.Frame(frame_reset)
     row_reset.pack(fill="x")
@@ -354,7 +378,9 @@ def abrir_tela_config():
             entry_nfs_pdf.get(),
             entry_ign.get(),
             entry_vendas.get(),
-            entry_oficina.get()
+            entry_oficina.get(),
+            entry_pausa.get(),
+            txt_aviso.get("1.0", tk.END)
         )
 
     tk.Button(

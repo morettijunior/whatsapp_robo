@@ -14,8 +14,8 @@ from pydantic import BaseModel
 import requests
 from dotenv import load_dotenv
 
-# --- TEMPO DE INATIVIDADE PARA RESETAR O CHAT AO MENU INICIAL (EM SEGUNDOS) ---
-TEMPO_EXPIRACAO_SEGUNDOS = 30 * 60  # 30 minutos
+# --- TEMPO PADRÃO DE INATIVIDADE / PAUSA (CASO NÃO DEFINIDO NA GUI) ---
+TEMPO_EXPIRACAO_PADRAO_SEGUNDOS = 30 * 60  # 30 minutos
 
 # --- MODO TESTE (Comente a linha abaixo com # para liberar o bot para todos) ---
 #NUMEROS_PERMITIDOS_TESTE = ["556634211496"]
@@ -158,6 +158,16 @@ def obter_config_sistema() -> dict:
     return {}
 
 
+def obter_tempo_expiracao_segundos() -> int:
+    """Lê o tempo de pausa/espera (em minutos) configurado na GUI e converte para segundos."""
+    dados = obter_config_sistema()
+    try:
+        minutos = int(dados.get("tempo_pausa_minutos", 30))
+        return max(1, minutos) * 60
+    except Exception:
+        return TEMPO_EXPIRACAO_PADRAO_SEGUNDOS
+
+
 def obter_numeros_ignorados() -> set:
     """Lê a lista de números ignorados configurada na GUI (config_sistema.json)."""
     dados = obter_config_sistema()
@@ -257,7 +267,12 @@ def enviar_pdf_whatsapp(numero: str, caminho_pdf: str, filename: str = "document
 
 
 def montar_texto_menu_principal() -> str:
+    dados = obter_config_sistema()
+    aviso = str(dados.get("aviso_cabecalho", "")).strip()
+    bloco_aviso = f"📢 *AVISO IMPORTANTE:*\n{aviso}\n\n" if aviso else ""
+
     return (
+        f"{bloco_aviso}"
         "Olá! Seja bem-vindo à *Rondochassis*. Como podemos ajudar você hoje?\n\n"
         "1️⃣ - Financeiro - Falar com Atendente\n"
         "2️⃣ - Vendas - Falar com Atendente\n"
@@ -369,13 +384,14 @@ def webhook(body: dict):
                 return {"status": "ignored_bot_echo"}
 
             # Caso contrário, foi enviada manualmente pelo atendente (celular ou WhatsApp Web):
-            # pausa o bot para este cliente e inicia/renova o cronômetro de 30 minutos
+            # pausa o bot para este cliente e inicia/renova o cronômetro configurado na GUI
             agora_atendente = time.time()
+            minutos_pausa = obter_tempo_expiracao_segundos() // 60
             user_states[numero] = {
                 "etapa": "ATENDENTE_FINANCEIRO",
                 "ultima_interacao": agora_atendente,
             }
-            logging.info(f"Atendente iniciou/respondeu conversa com {numero}. Bot pausado por 30 min.")
+            logging.info(f"Atendente iniciou/respondeu conversa com {numero}. Bot pausado por {minutos_pausa} min.")
             return {"status": "human_initiated_pause"}
 
         # Trava do Modo Teste (atua apenas enquanto NUMEROS_PERMITIDOS_TESTE não estiver comentado)
@@ -389,6 +405,8 @@ def webhook(body: dict):
         if apenas_numeros(numero) in obter_numeros_ignorados():
             logging.info(f"Número ignorado conforme configuração da GUI: {numero}")
             return {"status": "ignored_number"}
+
+        tempo_expiracao = obter_tempo_expiracao_segundos()
 
         message_obj = data.get("message", {})
         texto_mensagem = (
@@ -404,7 +422,7 @@ def webhook(body: dict):
             if any(t in message_obj for t in tipos_midia):
                 agora_midia = time.time()
                 sessao_midia = user_states.get(numero)
-                if sessao_midia and (agora_midia - sessao_midia.get("ultima_interacao", 0) > TEMPO_EXPIRACAO_SEGUNDOS):
+                if sessao_midia and (agora_midia - sessao_midia.get("ultima_interacao", 0) > tempo_expiracao):
                     user_states.pop(numero, None)
                     sessao_midia = None
 
@@ -427,12 +445,12 @@ def webhook(body: dict):
 
         logging.info(f"Número: {numero} | Mensagem: {texto_mensagem}")
 
-        # Controle de expiração de sessão por inatividade
+        # Controle de expiração de sessão por inatividade / pausa humana
         agora = time.time()
         sessao = user_states.get(numero)
 
-        if sessao and (agora - sessao.get("ultima_interacao", 0) > TEMPO_EXPIRACAO_SEGUNDOS):
-            logging.info(f"Sessão expirada por inatividade para {numero}. Reiniciando fluxo.")
+        if sessao and (agora - sessao.get("ultima_interacao", 0) > tempo_expiracao):
+            logging.info(f"Sessão expirada por inatividade ({tempo_expiracao // 60} min) para {numero}. Reiniciando fluxo.")
             user_states.pop(numero, None)
             sessao = None
 
