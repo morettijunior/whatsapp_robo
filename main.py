@@ -16,6 +16,7 @@ from dotenv import load_dotenv
 
 # --- TEMPO PADRÃO DE INATIVIDADE / PAUSA (CASO NÃO DEFINIDO NA GUI) ---
 TEMPO_EXPIRACAO_PADRAO_SEGUNDOS = 30 * 60  # 30 minutos
+COOLDOWN_OPCAO_INVALIDA_SEGUNDOS = 10    # Máximo 1 aviso de opção inválida a cada 10s
 
 # --- MODO TESTE (Comente a linha abaixo com # para liberar o bot para todos) ---
 #NUMEROS_PERMITIDOS_TESTE = ["556634211496"]
@@ -222,6 +223,22 @@ def enviar_mensagem_whatsapp(numero: str, texto: str):
     except Exception as e:
         logging.error(f"ERRO ao enviar mensagem para a Evolution API: {e}")
         return None
+
+
+def enviar_aviso_opcao_invalida(numero: str, agora: float) -> bool:
+    """Envia o aviso curto de opção inválida no máximo 1 vez a cada 10 segundos (anti-rajada)."""
+    sessao = user_states.get(numero)
+    if not sessao:
+        return False
+
+    ultimo_aviso = sessao.get("ultimo_aviso_invalido", 0)
+    if (agora - ultimo_aviso) < COOLDOWN_OPCAO_INVALIDA_SEGUNDOS:
+        logging.info(f"Rajada de mensagens de {numero}: aviso de opção inválida suprimido (cooldown 10s).")
+        return False
+
+    sessao["ultimo_aviso_invalido"] = agora
+    enviar_mensagem_whatsapp(numero, "❌ OPÇÃO INVÁLIDA, DIGITE A OPÇÃO CORRETA.")
+    return True
 
 
 def enviar_documento_whatsapp(numero: str, caminho_arquivo: str, filename: str = None, caption: str = ""):
@@ -447,10 +464,9 @@ def webhook(body: dict):
                     enviar_mensagem_whatsapp(numero, aviso_midia)
                     logging.info(f"Primeira entrada via mídia/áudio de {numero}. Aviso + Menu enviados.")
                 else:
-                    # Cliente já recebeu o menu e mandou outra mídia: responde curto para não poluir o chat
+                    # Cliente já recebeu o menu e mandou outra mídia: respeita o cooldown de 10s
                     sessao["ultima_interacao"] = agora
-                    enviar_mensagem_whatsapp(numero, "❌ OPÇÃO INVÁLIDA, DIGITE A OPÇÃO CORRETA.")
-                    logging.info(f"Mídia adicional de {numero} já no menu. Resposta curta enviada.")
+                    enviar_aviso_opcao_invalida(numero, agora)
                 return {"status": "media_handled"}
 
             return {"status": "no_text"}
@@ -538,13 +554,14 @@ def webhook(body: dict):
                 return {"status": "success"}
 
             else:
-                user_states[numero] = {"etapa": "MENU_PRINCIPAL", "ultima_interacao": agora}
                 if primeiro_contato:
                     # Envia o menu principal completo apenas na primeira interação
+                    user_states[numero] = {"etapa": "MENU_PRINCIPAL", "ultima_interacao": agora}
                     enviar_mensagem_whatsapp(numero, montar_texto_menu_principal())
                 else:
-                    # Nas mensagens seguintes fora das opções válidas, responde apenas 1 linha curta
-                    enviar_mensagem_whatsapp(numero, "❌ OPÇÃO INVÁLIDA, DIGITE A OPÇÃO CORRETA.")
+                    # Nas mensagens seguintes fora das opções válidas, responde apenas 1 linha a cada 10s
+                    user_states[numero]["ultima_interacao"] = agora
+                    enviar_aviso_opcao_invalida(numero, agora)
                 return {"status": "success"}
 
         # =========================================================================
@@ -580,7 +597,7 @@ def webhook(body: dict):
                 return {"status": "success"}
 
             else:
-                enviar_mensagem_whatsapp(numero, "❌ OPÇÃO INVÁLIDA, DIGITE A OPÇÃO CORRETA.")
+                enviar_aviso_opcao_invalida(numero, agora)
                 return {"status": "success"}
 
         # =========================================================================
@@ -676,7 +693,7 @@ def webhook(body: dict):
             mapa_periodos = {"1": 30, "2": 60, "3": 90}
 
             if opcao_periodo not in mapa_periodos:
-                enviar_mensagem_whatsapp(numero, "❌ OPÇÃO INVÁLIDA, DIGITE A OPÇÃO CORRETA.")
+                enviar_aviso_opcao_invalida(numero, agora)
                 return {"status": "success"}
 
             dias_escolhidos = mapa_periodos[opcao_periodo]
@@ -834,7 +851,7 @@ def webhook(body: dict):
                     "Digite *outro número* da lista acima para baixar os arquivos, *P* para mudar o período ou *0* para voltar."
                 )
             else:
-                enviar_mensagem_whatsapp(numero, "❌ OPÇÃO INVÁLIDA, DIGITE A OPÇÃO CORRETA.")
+                enviar_aviso_opcao_invalida(numero, agora)
 
             return {"status": "success"}
 
