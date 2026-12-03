@@ -384,14 +384,14 @@ def webhook(body: dict):
                 return {"status": "ignored_bot_echo"}
 
             # Caso contrário, foi enviada manualmente pelo atendente (celular ou WhatsApp Web):
-            # pausa o bot para este cliente e inicia/renova o cronômetro configurado na GUI
+            # pausa o bot para este cliente e renova o cronômetro a partir desta mensagem
             agora_atendente = time.time()
             minutos_pausa = obter_tempo_expiracao_segundos() // 60
             user_states[numero] = {
                 "etapa": "ATENDENTE_FINANCEIRO",
                 "ultima_interacao": agora_atendente,
             }
-            logging.info(f"Atendente iniciou/respondeu conversa com {numero}. Bot pausado por {minutos_pausa} min.")
+            logging.info(f"Atendente enviou mensagem para {numero}. Cronômetro de pausa ({minutos_pausa} min) reiniciado.")
             return {"status": "human_initiated_pause"}
 
         # Trava do Modo Teste (atua apenas enquanto NUMEROS_PERMITIDOS_TESTE não estiver comentado)
@@ -407,6 +407,21 @@ def webhook(body: dict):
             return {"status": "ignored_number"}
 
         tempo_expiracao = obter_tempo_expiracao_segundos()
+        agora = time.time()
+        sessao = user_states.get(numero)
+
+        # Se a sessão expirou por inatividade (de ambos os lados), limpa para recomeçar
+        if sessao and (agora - sessao.get("ultima_interacao", 0) > tempo_expiracao):
+            logging.info(f"Sessão expirada por inatividade ({tempo_expiracao // 60} min) para {numero}. Reiniciando fluxo.")
+            user_states.pop(numero, None)
+            sessao = None
+
+        # Se está em atendimento humano ativo (dentro do tempo sem mensagens),
+        # renova o cronômetro com a mensagem do cliente e mantém o bot em silêncio
+        if sessao and sessao.get("etapa") == "ATENDENTE_FINANCEIRO":
+            sessao["ultima_interacao"] = agora
+            logging.info(f"Cliente {numero} respondeu durante atendimento humano. Cronômetro de {tempo_expiracao // 60} min renovado.")
+            return {"status": "in_human_attendance"}
 
         message_obj = data.get("message", {})
         texto_mensagem = (
@@ -417,42 +432,30 @@ def webhook(body: dict):
             ""
         ).strip()
 
+        # Tratamento para áudio, foto, vídeo, documento ou figurinha sem texto
         if not texto_mensagem:
             tipos_midia = ("audioMessage", "imageMessage", "videoMessage", "documentMessage", "stickerMessage")
             if any(t in message_obj for t in tipos_midia):
-                agora_midia = time.time()
-                sessao_midia = user_states.get(numero)
-                if sessao_midia and (agora_midia - sessao_midia.get("ultima_interacao", 0) > tempo_expiracao):
-                    user_states.pop(numero, None)
-                    sessao_midia = None
-
-                # Atualiza a interação para manter a sessão viva ou inicia no MENU_PRINCIPAL
-                if not sessao_midia:
-                    user_states[numero] = {"etapa": "MENU_PRINCIPAL", "ultima_interacao": agora_midia}
+                if not sessao:
+                    # Primeira entrada do cliente foi uma mídia: envia o aviso + menu principal 1 única vez
+                    user_states[numero] = {"etapa": "MENU_PRINCIPAL", "ultima_interacao": agora}
+                    aviso_midia = (
+                        "Olá! Sou o assistente virtual da *Rondochassis* 🤖 e não consigo ouvir áudios ou visualizar imagens/arquivos por aqui.\n\n"
+                        "Por favor, responda apenas digitando o *número* de uma das opções abaixo:\n\n"
+                        + montar_texto_menu_principal()
+                    )
+                    enviar_mensagem_whatsapp(numero, aviso_midia)
+                    logging.info(f"Primeira entrada via mídia/áudio de {numero}. Aviso + Menu enviados.")
                 else:
-                    sessao_midia["ultima_interacao"] = agora_midia
-
-                aviso_midia = (
-                    "Olá! Sou o assistente virtual da *Rondochassis* 🤖 e não consigo ouvir áudios ou visualizar imagens/arquivos por aqui.\n\n"
-                    "Por favor, responda apenas digitando o *número* de uma das opções abaixo:\n\n"
-                    + montar_texto_menu_principal()
-                )
-                enviar_mensagem_whatsapp(numero, aviso_midia)
-                logging.info(f"Mídia/Áudio recebido de {numero}. Aviso + Menu enviados.")
-                return {"status": "media_replied_with_menu"}
+                    # Cliente já recebeu o menu e mandou outra mídia: responde curto para não poluir o chat
+                    sessao["ultima_interacao"] = agora
+                    enviar_mensagem_whatsapp(numero, "❌ OPÇÃO INVÁLIDA, DIGITE A OPÇÃO CORRETA.")
+                    logging.info(f"Mídia adicional de {numero} já no menu. Resposta curta enviada.")
+                return {"status": "media_handled"}
 
             return {"status": "no_text"}
 
         logging.info(f"Número: {numero} | Mensagem: {texto_mensagem}")
-
-        # Controle de expiração de sessão por inatividade / pausa humana
-        agora = time.time()
-        sessao = user_states.get(numero)
-
-        if sessao and (agora - sessao.get("ultima_interacao", 0) > tempo_expiracao):
-            logging.info(f"Sessão expirada por inatividade ({tempo_expiracao // 60} min) para {numero}. Reiniciando fluxo.")
-            user_states.pop(numero, None)
-            sessao = None
 
         primeiro_contato = sessao is None
         estado_atual = sessao if sessao else {"etapa": "MENU_PRINCIPAL"}
@@ -489,7 +492,7 @@ def webhook(body: dict):
                 enviar_mensagem_whatsapp(
                     numero, 
                     "🔄 Você escolheu falar com o *Setor Financeiro*. Um de nossos atendentes irá assumir este chat em instantes. Por favor, aguarde.\n\n"
-                    "_(Caso queira retornar ao menu automático a qualquer momento, digite *0*)_"
+                    f"_(O atendimento automático ficará pausado por {tempo_expiracao // 60} minutos após a última mensagem)_"
                 )
                 return {"status": "success"}
 
@@ -537,21 +540,12 @@ def webhook(body: dict):
             else:
                 user_states[numero] = {"etapa": "MENU_PRINCIPAL", "ultima_interacao": agora}
                 if primeiro_contato:
+                    # Envia o menu principal completo apenas na primeira interação
                     enviar_mensagem_whatsapp(numero, montar_texto_menu_principal())
                 else:
-                    enviar_mensagem_whatsapp(
-                        numero, 
-                        "❌ Opção inválida.\n\n" + montar_texto_menu_principal()
-                    )
+                    # Nas mensagens seguintes fora das opções válidas, responde apenas 1 linha curta
+                    enviar_mensagem_whatsapp(numero, "❌ OPÇÃO INVÁLIDA, DIGITE A OPÇÃO CORRETA.")
                 return {"status": "success"}
-
-        # =========================================================================
-        # ATENDIMENTO HUMANO FINANCEIRO EM ANDAMENTO (SILENCIA O BOT E RENOVA TIMER)
-        # =========================================================================
-        elif etapa == "ATENDENTE_FINANCEIRO":
-            user_states[numero]["ultima_interacao"] = agora
-            logging.info(f"Chat de {numero} em atendimento humano ({etapa}). Bot aguardando.")
-            return {"status": "in_human_attendance"}
 
         # =========================================================================
         # FLUXO 2: SUBMENU GESTÃO FINANCEIRA (NOTAS E BOLETOS)
@@ -586,7 +580,7 @@ def webhook(body: dict):
                 return {"status": "success"}
 
             else:
-                enviar_mensagem_whatsapp(numero, "❌ Opção inválida.\n\n" + montar_texto_submenu_financeiro())
+                enviar_mensagem_whatsapp(numero, "❌ OPÇÃO INVÁLIDA, DIGITE A OPÇÃO CORRETA.")
                 return {"status": "success"}
 
         # =========================================================================
@@ -682,10 +676,7 @@ def webhook(body: dict):
             mapa_periodos = {"1": 30, "2": 60, "3": 90}
 
             if opcao_periodo not in mapa_periodos:
-                enviar_mensagem_whatsapp(
-                    numero,
-                    "❌ Opção inválida.\n\n" + montar_texto_submenu_periodo()
-                )
+                enviar_mensagem_whatsapp(numero, "❌ OPÇÃO INVÁLIDA, DIGITE A OPÇÃO CORRETA.")
                 return {"status": "success"}
 
             dias_escolhidos = mapa_periodos[opcao_periodo]
@@ -843,10 +834,7 @@ def webhook(body: dict):
                     "Digite *outro número* da lista acima para baixar os arquivos, *P* para mudar o período ou *0* para voltar."
                 )
             else:
-                enviar_mensagem_whatsapp(
-                    numero,
-                    "❌ Opção inválida. Digite o *número do pedido* listado acima, *P* para mudar o período ou *0* para voltar."
-                )
+                enviar_mensagem_whatsapp(numero, "❌ OPÇÃO INVÁLIDA, DIGITE A OPÇÃO CORRETA.")
 
             return {"status": "success"}
 
